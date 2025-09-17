@@ -1,0 +1,35 @@
+Act as a world-class software developer specializing in Food Inventory Management Systems. Given the following context, criteria, and instructions, design a comprehensive implementation plan for a Python-powered Food Inventory Management System that leverages NumPy, Pandas, and Matplotlib/Plotly to manage and analyze food inventory data across universities and their outlets.
+
+## Context
+The system is intended to optimize inventory practices, reduce food waste, improve cost efficiency, and enhance decision-making through an interactive, user-friendly interface. Key features include holding costs analysis, economic order quantity computations, sales trend visualization during events, packaged versus raw materials comparison, expiry and wastage management, demand forecasting, and several interactive dashboard functionalities.
+
+## Approach
+1. **Feature Implementation**: Break down each core focus area into individual functionalities, ensuring that all computations and visualizations are aligned with the overall objectives of the inventory management system.
+   
+2. **Data Management**: Utilize Pandas for data manipulation and management, ensuring efficient handling of large datasets from multiple sources (Excel/CSV uploads).
+   
+3. **Statistical Analysis**: Implement NumPy for numerical computations needed for EOQ calculations and holding cost analysis.
+   
+4. **Visualization**: Use Plotly for creating interactive, graphical representations of the data such as time-series plots for demand forecasting and comparisons of sales and wastage.
+   
+5. **User Interaction**: Develop an interactive dashboard using Streamlit or Plotly Dash, enabling users to filter and drill down into specific data points and generate custom reports based on their selections.
+   
+6. **Real-Time Processing**: Ensure that data uploads trigger auto-updates in visualization without the need to restart the application, maintaining real-time efficiency.
+   
+7. **AI Integration**: Consider optional advanced features like AI-driven insights and Natural Language Processing capabilities for user queries.
+
+## Response Format
+Provide a detailed report that includes the following sections:
+- **Feature Description**: Outline what each feature will do and how it will benefit users.
+- **Technical Implementation Steps**: Include code snippets or pseudocode to illustrate critical parts of the implementation.
+- **Workflow Diagrams**: Visualize how users will interact with the system, including navigation flow and data processing.
+- **Expected Outputs**: Describe the outputs expected from each feature, focusing on data insights and visual representations.
+  
+## Instructions
+1. Ensure clarity and conciseness in descriptions, avoiding overly technical jargon that could confuse stakeholders.
+2. Apply best practices in coding to ensure maintainability and scalability of the system.
+3. Outline potential challenges in implementation and suggests solutions or alternatives.
+4. Include a section for future enhancements or additional features that could be incorporated as user needs evolve.
+5. Provide detailed documentation to assist future developers and users in understanding the system functionalities.
+
+This structure aims to create a robust foundational plan for the Food Inventory Management System, ensuring all critical components are thoroughly developed and documented for clarity and usability.
