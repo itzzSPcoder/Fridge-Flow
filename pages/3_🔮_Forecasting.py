@@ -232,7 +232,7 @@ def main():
     # Add vertical line to separate historical and forecast
     last_historical_date = item_historical['Date'].max()
     fig.add_vline(
-        x=last_historical_date,
+        x=last_historical_date.strftime('%Y-%m-%d'),
         line_dash="solid",
         line_color="gray",
         annotation_text="Forecast Start"
@@ -245,7 +245,7 @@ def main():
         hovermode='x unified'
     )
     
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width='stretch')
     
     # Forecast summary statistics
     st.subheader("📈 Forecast Summary")
@@ -273,7 +273,7 @@ def main():
         forecast_stats['Historical'] = forecast_stats['Historical'].round(2)
         forecast_stats['Forecast (Ensemble)'] = forecast_stats['Forecast (Ensemble)'].round(2)
         
-        st.dataframe(forecast_stats, use_container_width=True)
+        st.dataframe(forecast_stats, width='stretch')
     
     with col2:
         # Model comparison
@@ -294,7 +294,7 @@ def main():
         model_comparison['MAE'] = model_comparison['MAE'].round(3)
         model_comparison['RMSE'] = model_comparison['RMSE'].round(3)
         
-        st.dataframe(model_comparison, use_container_width=True)
+        st.dataframe(model_comparison, width='stretch')
     
     # Category-wise forecast overview
     if selected_categories:
@@ -334,7 +334,7 @@ def main():
                     y='Avg_Daily_Forecast',
                     title="Average Daily Consumption Forecast by Category"
                 )
-                st.plotly_chart(fig_cat_daily, use_container_width=True)
+                st.plotly_chart(fig_cat_daily, width='stretch')
             
             with col2:
                 fig_cat_monthly = px.bar(
@@ -343,7 +343,7 @@ def main():
                     y='Total_Monthly_Forecast',
                     title="Total Monthly Consumption Forecast by Category"
                 )
-                st.plotly_chart(fig_cat_monthly, use_container_width=True)
+                st.plotly_chart(fig_cat_monthly, width='stretch')
     
     # Outlet-wise forecast overview
     if selected_outlets:
@@ -384,7 +384,7 @@ def main():
                     title="Average Daily Consumption Forecast by Outlet"
                 )
                 fig_outlet_daily.update_xaxes(tickangle=45)
-                st.plotly_chart(fig_outlet_daily, use_container_width=True)
+                st.plotly_chart(fig_outlet_daily, width='stretch')
             
             with col2:
                 fig_outlet_monthly = px.bar(
@@ -394,7 +394,7 @@ def main():
                     title="Total Monthly Consumption Forecast by Outlet"
                 )
                 fig_outlet_monthly.update_xaxes(tickangle=45)
-                st.plotly_chart(fig_outlet_monthly, use_container_width=True)
+                st.plotly_chart(fig_outlet_monthly, width='stretch')
     
     # Recommendations based on forecast
     st.subheader("💡 Recommendations")

@@ -5,6 +5,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, timedelta
 import os
+from database import SessionLocal, InventoryItem, Category, Outlet, Supplier, migrate_sample_data_to_db, ensure_database_ready, InventoryRepository
+from sqlalchemy.orm import joinedload
 
 # Page configuration
 st.set_page_config(
@@ -14,22 +16,26 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom CSS for better styling
+# Custom CSS for mobile-responsive design and better styling
 st.markdown("""
 <style>
+    /* Mobile-first responsive design */
     .main-header {
-        font-size: 3rem;
+        font-size: clamp(1.5rem, 4vw, 3rem);
         font-weight: bold;
         text-align: center;
         margin-bottom: 2rem;
         color: #2E86C1;
     }
+    
     .metric-card {
         background-color: #F8F9FA;
         padding: 1rem;
         border-radius: 10px;
         border-left: 4px solid #2E86C1;
+        margin-bottom: 1rem;
     }
+    
     .alert-box {
         background-color: #FFF3CD;
         padding: 1rem;
@@ -37,6 +43,85 @@ st.markdown("""
         border-left: 4px solid #FFC107;
         margin: 1rem 0;
     }
+    
+    /* Mobile optimizations */
+    @media (max-width: 768px) {
+        .main-content-tablet {
+            padding: 0.5rem;
+        }
+        
+        .stMetric {
+            background-color: #f8f9fa;
+            padding: 0.5rem;
+            border-radius: 8px;
+            margin-bottom: 0.5rem;
+        }
+        
+        .stSelectbox > div > div {
+            font-size: 0.9rem;
+        }
+        
+        .stButton > button {
+            width: 100%;
+            margin-bottom: 0.5rem;
+        }
+        
+        .stDataFrame {
+            font-size: 0.8rem;
+        }
+        
+        .plotly-graph-div {
+            margin-bottom: 1rem;
+        }
+    }
+    
+    /* Touch-friendly buttons */
+    .stButton > button {
+        min-height: 44px;
+        border-radius: 8px;
+        font-weight: 500;
+    }
+    
+    /* Improved sidebar for mobile */
+    @media (max-width: 768px) {
+        .css-1d391kg {
+            padding-top: 1rem;
+        }
+        
+        .stSidebar > div {
+            min-width: 250px;
+        }
+    }
+    
+    /* Quick action buttons */
+    .quick-action-btn {
+        display: inline-block;
+        padding: 0.5rem 1rem;
+        margin: 0.25rem;
+        background-color: #2E86C1;
+        color: white;
+        border-radius: 20px;
+        text-decoration: none;
+        font-size: 0.9rem;
+        cursor: pointer;
+    }
+    
+    .quick-action-btn:hover {
+        background-color: #1B4F72;
+    }
+    
+    /* Status indicators */
+    .status-indicator {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        margin-right: 0.5rem;
+    }
+    
+    .status-good { background-color: #28a745; }
+    .status-warning { background-color: #ffc107; }
+    .status-danger { background-color: #dc3545; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -49,9 +134,51 @@ def initialize_session_state():
     if 'categories' not in st.session_state:
         st.session_state.categories = []
 
+@st.cache_data
+def load_data_from_database():
+    """Load inventory data from database"""
+    db = SessionLocal()
+    try:
+        # Query inventory items with relationships
+        items = db.query(InventoryItem).options(
+            joinedload(InventoryItem.category),
+            joinedload(InventoryItem.outlet),
+            joinedload(InventoryItem.supplier)
+        ).all()
+        
+        if not items:
+            return pd.DataFrame()
+        
+        # Convert to DataFrame
+        data = []
+        for item in items:
+            data.append({
+                'Item_ID': item.item_id,
+                'Item_Name': item.name,
+                'Category': item.category.name,
+                'Outlet': item.outlet.name,
+                'Supplier': item.supplier.name,
+                'Current_Stock': item.current_stock,
+                'Unit_Cost': item.unit_cost,
+                'Reorder_Level': item.reorder_level,
+                'Expiry_Date': item.expiry_date,
+                'Last_Updated': item.last_updated,
+                'Type': item.item_type,
+                'Daily_Consumption': item.daily_consumption,
+                'Holding_Cost_Rate': item.holding_cost_rate
+            })
+        
+        return pd.DataFrame(data)
+    
+    except Exception as e:
+        st.error(f"Error loading data from database: {e}")
+        return pd.DataFrame()
+    finally:
+        db.close()
+
 def load_sample_data():
     """Create sample data structure for demonstration"""
-    return pd.DataFrame({
+    sample_df = pd.DataFrame({
         'Item_ID': range(1, 101),
         'Item_Name': [f'Food Item {i}' for i in range(1, 101)],
         'Category': np.random.choice(['Vegetables', 'Fruits', 'Dairy', 'Meat', 'Grains', 'Beverages'], 100),
@@ -66,8 +193,38 @@ def load_sample_data():
         'Daily_Consumption': np.random.uniform(5, 50, 100).round(2),
         'Holding_Cost_Rate': np.random.uniform(0.1, 0.3, 100).round(3)
     })
+    
+    # Migrate sample data to database
+    try:
+        migrate_sample_data_to_db(sample_df)
+        st.success("✅ Sample data loaded and saved to database!")
+    except Exception as e:
+        st.warning(f"⚠️ Sample data loaded but not saved to database: {e}")
+    
+    return sample_df
+
+def get_quick_stats():
+    """Get quick statistics for mobile dashboard"""
+    if st.session_state.inventory_data.empty:
+        return None
+    
+    df = st.session_state.inventory_data
+    return {
+        'total_items': len(df),
+        'total_value': (df['Current_Stock'] * df['Unit_Cost']).sum(),
+        'low_stock': (df['Current_Stock'] < df['Reorder_Level']).sum(),
+        'expiring_soon': (pd.to_datetime(df['Expiry_Date']) <= datetime.now() + timedelta(days=7)).sum()
+    }
 
 def main():
+    # Initialize database on first run
+    if 'database_initialized' not in st.session_state:
+        with st.spinner("Initializing database..."):
+            if ensure_database_ready():
+                st.session_state.database_initialized = True
+            else:
+                st.error("⚠️ Database initialization failed. Some features may not work properly.")
+    
     # Initialize session state
     initialize_session_state()
     
@@ -97,17 +254,46 @@ def main():
         except Exception as e:
             st.sidebar.error(f"❌ Error uploading file: {str(e)}")
     
-    # Load sample data if no data uploaded
-    if st.session_state.inventory_data.empty:
-        if st.sidebar.button("Load Sample Data"):
+    # Database and sample data loading
+    col1, col2 = st.sidebar.columns(2)
+    with col1:
+        if st.button("🗄️ Load from Database"):
+            db_data = load_data_from_database()
+            if not db_data.empty:
+                st.session_state.inventory_data = db_data
+                st.session_state.outlets = db_data['Outlet'].unique().tolist()
+                st.session_state.categories = db_data['Category'].unique().tolist()
+                st.success("✅ Data loaded from database!")
+            else:
+                st.warning("⚠️ No data found in database")
+    
+    with col2:
+        if st.button("🔄 Load Sample Data"):
             st.session_state.inventory_data = load_sample_data()
             st.session_state.outlets = st.session_state.inventory_data['Outlet'].unique().tolist()
             st.session_state.categories = st.session_state.inventory_data['Category'].unique().tolist()
-            st.sidebar.success("✅ Sample data loaded!")
     
     # Main content
     if not st.session_state.inventory_data.empty:
-        # Key metrics
+        # Mobile-friendly quick actions
+        st.markdown("### 📱 Quick Actions")
+        quick_col1, quick_col2, quick_col3, quick_col4 = st.columns(4)
+        
+        with quick_col1:
+            if st.button("📊 Dashboard", width='stretch'):
+                st.switch_page("pages/1_📊_Dashboard.py")
+        with quick_col2:
+            if st.button("📈 Analytics", width='stretch'):
+                st.switch_page("pages/2_📈_Analytics.py")
+        with quick_col3:
+            if st.button("⚠️ Expiry Check", width='stretch'):
+                st.switch_page("pages/4_⚠️_Expiry_Management.py")
+        with quick_col4:
+            if st.button("🗑️ Waste Analysis", width='stretch'):
+                st.switch_page("pages/6_🗑️_Waste_Analysis.py")
+        
+        # Key metrics with mobile-responsive layout
+        st.markdown("### 📈 Key Metrics")
         col1, col2, col3, col4 = st.columns(4)
         
         with col1:
