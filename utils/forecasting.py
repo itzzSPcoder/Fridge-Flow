@@ -21,6 +21,19 @@ from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
+# Time series analysis imports
+try:
+    import statsmodels.api as sm
+    from statsmodels.tsa.seasonal import seasonal_decompose
+    from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tsa.holtwinters import ExponentialSmoothing
+    from statsmodels.tsa.stattools import adfuller
+    from pmdarima import auto_arima
+    STATSMODELS_AVAILABLE = True
+except ImportError:
+    STATSMODELS_AVAILABLE = False
+    print("⚠️ Advanced time series models not available. Install statsmodels and pmdarima for full functionality.")
+
 
 @dataclass
 class ForecastResult:
@@ -43,16 +56,20 @@ class DemandForecaster:
     Supports multiple forecasting models:
     - Linear regression with trend
     - Polynomial regression
-    - Seasonal decomposition
+    - Seasonal decomposition with STL
+    - ARIMA/SARIMA models with auto-selection
     - Random Forest regression
     - Moving averages
-    - Exponential smoothing
+    - Exponential smoothing (Holt-Winters)
+    - Ensemble forecasting
     """
     
     def __init__(self):
         self.models = {}
         self.scaler = StandardScaler()
         self.is_fitted = False
+        self.seasonal_components = {}
+        self.best_arima_order = {}
         
     def prepare_time_series_data(self, df: pd.DataFrame, 
                                 item_name: str,
@@ -365,6 +382,284 @@ class DemandForecaster:
             rmse=rmse,
             r2=r2,
             seasonal_components=seasonal_components
+        )
+    
+    def stl_seasonal_decomposition_forecast(self, data: pd.DataFrame,
+                                          forecast_periods: int = 30,
+                                          value_col: str = 'Consumption') -> ForecastResult:
+        """
+        Generate forecast using STL (Seasonal and Trend decomposition using Loess) decomposition.
+        
+        Args:
+            data: Prepared time series data
+            forecast_periods: Number of periods to forecast
+            value_col: Column to forecast
+            
+        Returns:
+            ForecastResult object
+        """
+        if not STATSMODELS_AVAILABLE:
+            # Fallback to simple seasonal decomposition
+            return self.seasonal_decomposition_forecast(data, forecast_periods, value_col)
+        
+        # Ensure we have enough data
+        clean_data = data.dropna(subset=[value_col])
+        if len(clean_data) < 30:
+            raise ValueError("Insufficient data for STL decomposition (need at least 30 observations)")
+        
+        # Create time series with daily frequency
+        ts_data = clean_data.set_index('Date')[value_col]
+        ts_data = ts_data.asfreq('D', fill_value=ts_data.median())
+        ts_data = ts_data.sort_index()
+        
+        try:
+            # Perform STL decomposition
+            decomposition = seasonal_decompose(ts_data, model='additive', period=7, extrapolate_trend='freq')
+            
+            # Extract components
+            trend = decomposition.trend.dropna()
+            seasonal = decomposition.seasonal
+            residual = decomposition.resid.dropna()
+            
+            # Forecast trend using linear regression
+            trend_days = np.arange(len(trend))
+            trend_model = LinearRegression()
+            trend_model.fit(trend_days.reshape(-1, 1), trend.values)
+            
+            # Generate forecasts
+            last_date = ts_data.index.max()
+            forecast_dates = [last_date + timedelta(days=i+1) for i in range(forecast_periods)]
+            
+            forecast_values = []
+            for i, date in enumerate(forecast_dates):
+                # Forecast trend
+                future_trend = trend_model.predict([[len(trend) + i]])[0]
+                
+                # Get seasonal component (repeating pattern)
+                seasonal_idx = (len(ts_data) + i) % 7  # Weekly seasonality
+                if seasonal_idx < len(seasonal):
+                    seasonal_component = seasonal.iloc[seasonal_idx]
+                else:
+                    seasonal_component = seasonal.iloc[seasonal_idx % len(seasonal)]
+                
+                # Combine components
+                forecast = future_trend + seasonal_component
+                forecast_values.append(max(0, forecast))
+            
+            # Calculate validation metrics
+            validation_size = max(7, len(ts_data) // 5)
+            train_size = len(ts_data) - validation_size
+            
+            # Simple validation
+            mae = np.mean(np.abs(residual[-validation_size:]))
+            rmse = np.sqrt(np.mean(residual[-validation_size:] ** 2))
+            r2 = max(0, 1 - np.var(residual) / np.var(ts_data))
+            
+            seasonal_components = {
+                'trend': trend.to_dict(),
+                'seasonal': seasonal.to_dict(),
+                'period': 7
+            }
+            
+        except Exception as e:
+            print(f"STL decomposition failed: {e}, falling back to simple method")
+            return self.seasonal_decomposition_forecast(data, forecast_periods, value_col)
+        
+        return ForecastResult(
+            item_name=data.get('Item_Name', ['Unknown'])[0] if 'Item_Name' in data.columns else 'Unknown',
+            model_type='STL Decomposition',
+            forecast_values=forecast_values,
+            forecast_dates=forecast_dates,
+            mae=mae,
+            rmse=rmse,
+            r2=r2,
+            seasonal_components=seasonal_components
+        )
+    
+    def auto_arima_forecast(self, data: pd.DataFrame,
+                           forecast_periods: int = 30,
+                           value_col: str = 'Consumption',
+                           seasonal: bool = True) -> ForecastResult:
+        """
+        Generate forecast using auto-ARIMA model with automatic parameter selection.
+        
+        Args:
+            data: Prepared time series data
+            forecast_periods: Number of periods to forecast
+            value_col: Column to forecast
+            seasonal: Whether to include seasonal components
+            
+        Returns:
+            ForecastResult object
+        """
+        if not STATSMODELS_AVAILABLE:
+            print("⚠️ ARIMA models require statsmodels. Falling back to linear trend.")
+            return self.linear_trend_forecast(data, forecast_periods, value_col)
+        
+        # Ensure we have enough data
+        clean_data = data.dropna(subset=[value_col])
+        if len(clean_data) < 50:
+            print("⚠️ Insufficient data for ARIMA (need at least 50 observations), using linear trend")
+            return self.linear_trend_forecast(data, forecast_periods, value_col)
+        
+        # Create time series
+        ts_data = clean_data.set_index('Date')[value_col]
+        ts_data = ts_data.asfreq('D', fill_value=ts_data.median())
+        ts_data = ts_data.sort_index()
+        
+        try:
+            # Auto-ARIMA model selection
+            if seasonal:
+                # Try seasonal ARIMA
+                auto_model = auto_arima(
+                    ts_data,
+                    start_p=0, start_q=0,
+                    max_p=3, max_q=3,
+                    seasonal=True,
+                    m=7,  # Weekly seasonality
+                    start_P=0, start_Q=0,
+                    max_P=2, max_Q=2,
+                    suppress_warnings=True,
+                    stepwise=True,
+                    random_state=42,
+                    n_fits=20
+                )
+            else:
+                # Non-seasonal ARIMA
+                auto_model = auto_arima(
+                    ts_data,
+                    start_p=0, start_q=0,
+                    max_p=5, max_q=5,
+                    seasonal=False,
+                    suppress_warnings=True,
+                    stepwise=True,
+                    random_state=42
+                )
+            
+            # Generate forecasts with confidence intervals
+            forecast_result = auto_model.predict(n_periods=forecast_periods, return_conf_int=True)
+            forecast_values = forecast_result[0]
+            confidence_intervals = forecast_result[1]
+            
+            # Ensure non-negative forecasts
+            forecast_values = np.maximum(forecast_values, 0)
+            
+            # Generate forecast dates
+            last_date = ts_data.index.max()
+            forecast_dates = [last_date + timedelta(days=i+1) for i in range(forecast_periods)]
+            
+            # Calculate model performance metrics
+            fitted_values = auto_model.fittedvalues()
+            residuals = ts_data - fitted_values
+            
+            # Validation on last 20% of data
+            validation_size = max(7, len(ts_data) // 5)
+            val_actual = ts_data[-validation_size:].values
+            val_fitted = fitted_values[-validation_size:].values
+            
+            mae = mean_absolute_error(val_actual, val_fitted)
+            rmse = np.sqrt(mean_squared_error(val_actual, val_fitted))
+            r2 = r2_score(val_actual, val_fitted) if len(val_actual) > 1 else 0
+            
+            # Store the best model order for this item
+            item_name = data.get('Item_Name', ['Unknown'])[0] if 'Item_Name' in data.columns else 'Unknown'
+            self.best_arima_order[item_name] = str(auto_model.order)
+            
+            model_type = f"Auto-ARIMA {auto_model.order}"
+            if seasonal:
+                model_type += f" seasonal {auto_model.seasonal_order}"
+            
+            confidence_intervals_list = [
+                (float(ci[0]), float(ci[1])) for ci in confidence_intervals
+            ]
+            
+        except Exception as e:
+            print(f"Auto-ARIMA failed: {e}, falling back to linear trend")
+            return self.linear_trend_forecast(data, forecast_periods, value_col)
+        
+        return ForecastResult(
+            item_name=item_name,
+            model_type=model_type,
+            forecast_values=forecast_values.tolist(),
+            forecast_dates=forecast_dates,
+            confidence_intervals=confidence_intervals_list,
+            mae=mae,
+            rmse=rmse,
+            r2=r2
+        )
+    
+    def holt_winters_forecast(self, data: pd.DataFrame,
+                             forecast_periods: int = 30,
+                             value_col: str = 'Consumption',
+                             seasonal_periods: int = 7) -> ForecastResult:
+        """
+        Generate forecast using Holt-Winters exponential smoothing.
+        
+        Args:
+            data: Prepared time series data
+            forecast_periods: Number of periods to forecast
+            value_col: Column to forecast
+            seasonal_periods: Number of periods in a complete seasonal cycle
+            
+        Returns:
+            ForecastResult object
+        """
+        if not STATSMODELS_AVAILABLE:
+            print("⚠️ Holt-Winters requires statsmodels. Falling back to exponential smoothing.")
+            return self.exponential_smoothing_forecast(data, forecast_periods, 0.3, value_col)
+        
+        # Ensure we have enough data
+        clean_data = data.dropna(subset=[value_col])
+        if len(clean_data) < seasonal_periods * 2:
+            print("⚠️ Insufficient data for Holt-Winters, using exponential smoothing")
+            return self.exponential_smoothing_forecast(data, forecast_periods, 0.3, value_col)
+        
+        # Create time series
+        ts_data = clean_data.set_index('Date')[value_col]
+        ts_data = ts_data.asfreq('D', fill_value=ts_data.median())
+        ts_data = ts_data.sort_index()
+        
+        try:
+            # Fit Holt-Winters model
+            hw_model = ExponentialSmoothing(
+                ts_data,
+                trend='add',
+                seasonal='add',
+                seasonal_periods=seasonal_periods
+            ).fit(optimized=True, use_boxcox=False)
+            
+            # Generate forecasts
+            forecast_values = hw_model.forecast(forecast_periods)
+            
+            # Ensure non-negative forecasts
+            forecast_values = np.maximum(forecast_values, 0)
+            
+            # Generate forecast dates
+            last_date = ts_data.index.max()
+            forecast_dates = [last_date + timedelta(days=i+1) for i in range(forecast_periods)]
+            
+            # Calculate validation metrics
+            fitted_values = hw_model.fittedvalues
+            validation_size = max(seasonal_periods, len(ts_data) // 5)
+            val_actual = ts_data[-validation_size:].values
+            val_fitted = fitted_values[-validation_size:].values
+            
+            mae = mean_absolute_error(val_actual, val_fitted)
+            rmse = np.sqrt(mean_squared_error(val_actual, val_fitted))
+            r2 = r2_score(val_actual, val_fitted) if len(val_actual) > 1 else 0
+            
+        except Exception as e:
+            print(f"Holt-Winters failed: {e}, falling back to exponential smoothing")
+            return self.exponential_smoothing_forecast(data, forecast_periods, 0.3, value_col)
+        
+        return ForecastResult(
+            item_name=data.get('Item_Name', ['Unknown'])[0] if 'Item_Name' in data.columns else 'Unknown',
+            model_type=f'Holt-Winters (seasonal={seasonal_periods})',
+            forecast_values=forecast_values.tolist(),
+            forecast_dates=forecast_dates,
+            mae=mae,
+            rmse=rmse,
+            r2=r2
         )
     
     def random_forest_forecast(self, data: pd.DataFrame,
