@@ -1,0 +1,21 @@
+# Virtual environment
+foodinv/
+.venv/
+
+# Database and caches
+food_inventory.db
+__pycache__/
+*.pyc
+
+# IDEs
+.vscode/
+.idea/
+
+# System
+.DS_Store
+
+# Streamlit config
+.streamlit/
+
+# Logs
+*.log

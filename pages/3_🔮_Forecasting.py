@@ -129,7 +129,9 @@ def forecast_demand(historical_df, item_name, forecast_days=30):
 
 def main():
     st.title("🔮 Demand Forecasting & Trend Analysis")
-    
+    if "inventory_data" not in st.session_state:
+        st.session_state.inventory_data = pd.DataFrame()
+
     if st.session_state.inventory_data.empty:
         st.warning("⚠️ No inventory data available. Please upload data from the main page.")
         return
@@ -228,15 +230,31 @@ def main():
         name='Ensemble Forecast',
         line=dict(color='purple', width=3)
     ))
-    
-    # Add vertical line to separate historical and forecast
-    last_historical_date = item_historical['Date'].max()
+    # print(type(your_value), your_value)
+
+last_historical_date = item_historical["Date"].max()
+
+# ✅ Ensure ki datetime me ho
+if not isinstance(last_historical_date, pd.Timestamp):
+    last_historical_date = pd.to_datetime(last_historical_date, errors="coerce")
+
+# ✅ Agar conversion fail ho gaya
+if pd.isna(last_historical_date):
+    st.error("❌ Could not determine last historical date.")
+else:
+    # Plot banane ka example
+    fig = px.line(item_historical, x="Date", y="Value", title="Forecast Chart")
+
+    # ✅ Add vertical line (datetime object directly use karna hai)
     fig.add_vline(
-        x=last_historical_date.strftime('%Y-%m-%d'),
+        x=last_historical_date,   # direct Timestamp dena hai
         line_dash="solid",
         line_color="gray",
         annotation_text="Forecast Start"
     )
+
+    st.plotly_chart(fig, use_container_width=True)
+
     
     fig.update_layout(
         title=f"Demand Forecast for {selected_item}",
